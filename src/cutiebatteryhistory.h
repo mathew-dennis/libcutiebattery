@@ -4,8 +4,9 @@
 #include <QQmlEngine>
 #include <QVariantList>
 #include <QDBusServiceWatcher>
+#include <QTimer>
 
-// Battery history, read from UPower over D-Bus. Registered directly via
+// Battery state, read from UPower over D-Bus. Registered directly via
 // QML_ELEMENT/QML_SINGLETON (Qt6 automatic registration) - no manual
 // plugin.cpp/registerTypes, same as CutieScreenLock.
 //
@@ -15,6 +16,12 @@
 // That's why this repo ships a single qml6-module-cutiebattery package
 // instead of libcutiescreenlock's lib/-dev/qml6-module split.
 //
+// `percentage`/`stateString` come from UPower's live device properties and
+// are always available. `points` comes from GetHistory and may be empty -
+// UPower's persistent history takes time to accumulate (or may not be
+// populated at all depending on config) - so QML must not assume it has
+// data and should show percentage/state regardless.
+//
 // import Cutie.Battery
 // BatteryHistory.points
 class BatteryHistory : public QObject {
@@ -23,6 +30,8 @@ class BatteryHistory : public QObject {
 	QML_SINGLETON
 
 	Q_PROPERTY(QVariantList points READ points NOTIFY pointsChanged)
+	Q_PROPERTY(double percentage READ percentage NOTIFY stateChanged)
+	Q_PROPERTY(QString stateString READ stateString NOTIFY stateChanged)
 	// Whether UPower is reachable right now. Backed by a
 	// QDBusServiceWatcher rather than a one-off check, for the same
 	// reason as CutieScreenLock::available - a plain bool getter would
@@ -34,12 +43,15 @@ class BatteryHistory : public QObject {
 	explicit BatteryHistory(QObject *parent = nullptr);
 
 	QVariantList points() const { return m_points; }
+	double percentage() const { return m_percentage; }
+	QString stateString() const { return m_stateString; }
 	bool available() const;
 
 	Q_INVOKABLE void refresh();
 
     Q_SIGNALS:
 	void pointsChanged();
+	void stateChanged();
 	void availableChanged();
 
     private Q_SLOTS:
@@ -48,5 +60,8 @@ class BatteryHistory : public QObject {
 
     private:
 	QVariantList m_points;
+	double m_percentage = 0.0;
+	QString m_stateString;
 	QDBusServiceWatcher *m_serviceWatcher;
+	QTimer *m_pollTimer;
 };

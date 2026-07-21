@@ -30,6 +30,15 @@ BatteryHistory::BatteryHistory(QObject *parent) : QObject(parent)
 	connect(m_serviceWatcher, &QDBusServiceWatcher::serviceUnregistered,
 		this, &BatteryHistory::_onServiceUnregistered);
 
+	// Percentage/state change on their own even if nobody calls
+	// refresh() - poll them so a page just sitting open stays live.
+	// GetHistory is left to explicit refresh() calls since it's a
+	// heavier query and its data doesn't change on a 30s cadence.
+	m_pollTimer = new QTimer(this);
+	m_pollTimer->setInterval(30000);
+	connect(m_pollTimer, &QTimer::timeout, this, &BatteryHistory::refresh);
+	m_pollTimer->start();
+
 	refresh();
 }
 
@@ -50,6 +59,19 @@ void BatteryHistory::_onServiceUnregistered()
 	Q_EMIT availableChanged();
 }
 
+static QString stateToString(uint state)
+{
+	switch (state) {
+	case 1: return QStringLiteral("Charging");
+	case 2: return QStringLiteral("Discharging");
+	case 3: return QStringLiteral("Empty");
+	case 4: return QStringLiteral("Fully charged");
+	case 5: return QStringLiteral("Pending charge");
+	case 6: return QStringLiteral("Pending discharge");
+	default: return QStringLiteral("Unknown");
+	}
+}
+
 void BatteryHistory::refresh()
 {
 	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
@@ -60,7 +82,15 @@ void BatteryHistory::refresh()
 
 	QDBusInterface deviceIface(QString::fromLatin1(kService), device.value().path(),
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
+
+	// Live properties - always available, unlike history.
+	m_percentage = deviceIface.property("Percentage").toDouble();
+	m_stateString = stateToString(deviceIface.property("State").toUInt());
+	Q_EMIT stateChanged();
+
 	// type "charge" -> percentage points over the last 24h, full resolution.
+	// May legitimately come back empty if UPower hasn't accumulated
+	// history yet - callers must not assume this is populated.
 	QDBusReply<QDBusArgument> reply = deviceIface.call("GetHistory", "charge", (uint)86400, (uint)0);
 	if (!reply.isValid())
 		return;
