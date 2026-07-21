@@ -1,0 +1,21 @@
+Source: libcutiebattery
+Section: libs
+Maintainer: Cutie Shell Developers <admin@cutie-shell.org>
+Priority: optional
+Build-Depends: cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               pkg-config
+Standards-Version: 4.5.1
+
+Package: qml6-module-cutiebattery
+Section: libs
+Architecture: any
+Multi-Arch: same
+Pre-Depends: ${misc:Pre-Depends}
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+         upower
+Description: Cutie.Battery QML module.
+ Provides the BatteryHistory QML singleton, a D-Bus client for UPower's
+ battery charge history, for use by cutie-settings and cutie-sysmonitor.
