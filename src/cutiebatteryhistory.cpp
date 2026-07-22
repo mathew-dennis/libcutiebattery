@@ -130,6 +130,8 @@ void BatteryHistory::refresh()
 
 	m_percentage = percentageProp.toDouble();
 	m_stateString = stateToString(stateProp.toUInt());
+	m_timeToEmpty = displayIface.property("TimeToEmpty").toLongLong();
+	m_timeToFull = displayIface.property("TimeToFull").toLongLong();
 	Q_EMIT stateChanged();
 
 	// History does NOT work on DisplayDevice ("device does not support
@@ -141,6 +143,14 @@ void BatteryHistory::refresh()
 
 	QDBusInterface batteryIface(QString::fromLatin1(kService), batteryPath,
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
+
+	// EnergyRate/Capacity are also DisplayDevice-unsupported in
+	// practice on some UPower builds, so read them from the real
+	// device alongside history.
+	m_energyRate = batteryIface.property("EnergyRate").toDouble();
+	m_capacity = batteryIface.property("Capacity").toDouble();
+	Q_EMIT stateChanged();
+
 	// type "charge" -> percentage points over the last 24h, full resolution.
 	// May legitimately come back empty if UPower hasn't accumulated
 	// history yet - callers must not assume this is populated.
