@@ -33,14 +33,20 @@ BatteryHistory::BatteryHistory(QObject *parent) : QObject(parent)
 	connect(m_serviceWatcher, &QDBusServiceWatcher::serviceUnregistered,
 		this, &BatteryHistory::_onServiceUnregistered);
 
-	// Percentage/state change on their own even if nobody calls
-	// refresh() - poll them so a page just sitting open stays live.
-	// GetHistory is left to explicit refresh() calls since it's a
-	// heavier query and its data doesn't change on a 30s cadence.
-	m_pollTimer = new QTimer(this);
-	m_pollTimer->setInterval(30000);
-	connect(m_pollTimer, &QTimer::timeout, this, &BatteryHistory::refresh);
-	m_pollTimer->start();
+	// Live stats are cheap (a handful of D-Bus property reads), so poll
+	// them often enough to feel live.
+	m_liveTimer = new QTimer(this);
+	m_liveTimer->setInterval(5000);
+	connect(m_liveTimer, &QTimer::timeout, this, &BatteryHistory::_refreshLive);
+	m_liveTimer->start();
+
+	// History is heavier (EnumerateDevices + GetHistory) and doesn't
+	// change meaningfully every few seconds, so it gets its own slower
+	// timer instead of riding along on the live one.
+	m_historyTimer = new QTimer(this);
+	m_historyTimer->setInterval(60000);
+	connect(m_historyTimer, &QTimer::timeout, this, &BatteryHistory::_refreshHistory);
+	m_historyTimer->start();
 
 	qCDebug(cutieBattery) << "started, UPower available at construction:" << available();
 
@@ -56,6 +62,7 @@ bool BatteryHistory::available() const
 void BatteryHistory::_onServiceRegistered()
 {
 	qCDebug(cutieBattery) << "UPower appeared on the bus";
+	m_cachedBatteryPath.clear(); // re-resolve, paths may differ after a restart
 	Q_EMIT availableChanged();
 	refresh();
 }
@@ -63,7 +70,14 @@ void BatteryHistory::_onServiceRegistered()
 void BatteryHistory::_onServiceUnregistered()
 {
 	qCDebug(cutieBattery) << "UPower disappeared from the bus";
+	m_cachedBatteryPath.clear();
 	Q_EMIT availableChanged();
+}
+
+void BatteryHistory::refresh()
+{
+	_refreshLive();
+	_refreshHistory();
 }
 
 static QString stateToString(uint state)
@@ -96,7 +110,7 @@ static QString findBatteryDevicePath()
 		// "Unknown") is excluded on purpose - it doesn't support
 		// GetHistory, only the real battery device does.
 		if (deviceIface.property("Type").toUInt() == 2) {
-			qCDebug(cutieBattery) << "battery device for history:" << path.path();
+			qCDebug(cutieBattery) << "battery device:" << path.path();
 			return path.path();
 		}
 	}
@@ -105,7 +119,14 @@ static QString findBatteryDevicePath()
 	return QString();
 }
 
-void BatteryHistory::refresh()
+QString BatteryHistory::_batteryDevicePath()
+{
+	if (m_cachedBatteryPath.isEmpty())
+		m_cachedBatteryPath = findBatteryDevicePath();
+	return m_cachedBatteryPath;
+}
+
+void BatteryHistory::_refreshLive()
 {
 	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
 		QString::fromLatin1(kInterface), QDBusConnection::systemBus());
@@ -114,49 +135,52 @@ void BatteryHistory::refresh()
 		qCWarning(cutieBattery) << "GetDisplayDevice failed:" << device.error().message();
 		return;
 	}
-	qCDebug(cutieBattery) << "display device:" << device.value().path();
 
 	QDBusInterface displayIface(QString::fromLatin1(kService), device.value().path(),
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
 
-	// Live properties come from DisplayDevice - it's the aggregate UPower
-	// itself recommends showing, and it does support these.
-	QVariant percentageProp = displayIface.property("Percentage");
-	QVariant stateProp = displayIface.property("State");
-	qCDebug(cutieBattery) << "Percentage property valid:" << percentageProp.isValid()
-			      << "value:" << percentageProp
-			      << "| State property valid:" << stateProp.isValid()
-			      << "value:" << stateProp;
-
-	m_percentage = percentageProp.toDouble();
-	m_stateString = stateToString(stateProp.toUInt());
+	// Percentage/State/TimeToEmpty/TimeToFull come from DisplayDevice -
+	// it's the aggregate UPower recommends showing.
+	m_percentage = displayIface.property("Percentage").toDouble();
+	m_stateString = stateToString(displayIface.property("State").toUInt());
 	m_timeToEmpty = displayIface.property("TimeToEmpty").toLongLong();
 	m_timeToFull = displayIface.property("TimeToFull").toLongLong();
-	Q_EMIT stateChanged();
 
-	// History does NOT work on DisplayDevice ("device does not support
-	// getting history") - it has to be requested from the real battery
-	// device found via EnumerateDevices.
-	QString batteryPath = findBatteryDevicePath();
+	// EnergyRate/Capacity come from the real battery device -
+	// DisplayDevice doesn't reliably expose these.
+	QString batteryPath = _batteryDevicePath();
+	if (!batteryPath.isEmpty()) {
+		QDBusInterface batteryIface(QString::fromLatin1(kService), batteryPath,
+			QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
+		m_energyRate = batteryIface.property("EnergyRate").toDouble();
+		m_capacity = batteryIface.property("Capacity").toDouble();
+	}
+
+	qCDebug(cutieBattery) << "percentage:" << m_percentage << "state:" << m_stateString
+			      << "timeToEmpty:" << m_timeToEmpty << "timeToFull:" << m_timeToFull
+			      << "energyRate:" << m_energyRate << "capacity:" << m_capacity;
+
+	Q_EMIT stateChanged();
+}
+
+void BatteryHistory::_refreshHistory()
+{
+	QString batteryPath = _batteryDevicePath();
 	if (batteryPath.isEmpty())
 		return;
 
 	QDBusInterface batteryIface(QString::fromLatin1(kService), batteryPath,
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
-
-	// EnergyRate/Capacity are also DisplayDevice-unsupported in
-	// practice on some UPower builds, so read them from the real
-	// device alongside history.
-	m_energyRate = batteryIface.property("EnergyRate").toDouble();
-	m_capacity = batteryIface.property("Capacity").toDouble();
-	Q_EMIT stateChanged();
-
 	// type "charge" -> percentage points over the last 24h, full resolution.
 	// May legitimately come back empty if UPower hasn't accumulated
 	// history yet - callers must not assume this is populated.
 	QDBusReply<QDBusArgument> reply = batteryIface.call("GetHistory", "charge", (uint)86400, (uint)0);
 	if (!reply.isValid()) {
 		qCWarning(cutieBattery) << "GetHistory failed:" << reply.error().message();
+		// Path may have gone stale (device replaced/renumbered) - drop
+		// the cache so the next attempt re-resolves instead of
+		// repeating the same failing call forever.
+		m_cachedBatteryPath.clear();
 		return;
 	}
 
