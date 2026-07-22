@@ -79,6 +79,32 @@ static QString stateToString(uint state)
 	}
 }
 
+static QString findBatteryDevicePath()
+{
+	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
+		QString::fromLatin1(kInterface), QDBusConnection::systemBus());
+	QDBusReply<QList<QDBusObjectPath>> devices = upower.call("EnumerateDevices");
+	if (!devices.isValid()) {
+		qCWarning(cutieBattery) << "EnumerateDevices failed:" << devices.error().message();
+		return QString();
+	}
+
+	for (const QDBusObjectPath &path : devices.value()) {
+		QDBusInterface deviceIface(QString::fromLatin1(kService), path.path(),
+			QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
+		// UPower.Device.Type: 2 == Battery. DisplayDevice (Type 0,
+		// "Unknown") is excluded on purpose - it doesn't support
+		// GetHistory, only the real battery device does.
+		if (deviceIface.property("Type").toUInt() == 2) {
+			qCDebug(cutieBattery) << "battery device for history:" << path.path();
+			return path.path();
+		}
+	}
+
+	qCWarning(cutieBattery) << "no battery-type device found among" << devices.value().size() << "device(s)";
+	return QString();
+}
+
 void BatteryHistory::refresh()
 {
 	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
@@ -90,12 +116,13 @@ void BatteryHistory::refresh()
 	}
 	qCDebug(cutieBattery) << "display device:" << device.value().path();
 
-	QDBusInterface deviceIface(QString::fromLatin1(kService), device.value().path(),
+	QDBusInterface displayIface(QString::fromLatin1(kService), device.value().path(),
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
 
-	// Live properties - always available, unlike history.
-	QVariant percentageProp = deviceIface.property("Percentage");
-	QVariant stateProp = deviceIface.property("State");
+	// Live properties come from DisplayDevice - it's the aggregate UPower
+	// itself recommends showing, and it does support these.
+	QVariant percentageProp = displayIface.property("Percentage");
+	QVariant stateProp = displayIface.property("State");
 	qCDebug(cutieBattery) << "Percentage property valid:" << percentageProp.isValid()
 			      << "value:" << percentageProp
 			      << "| State property valid:" << stateProp.isValid()
@@ -105,10 +132,19 @@ void BatteryHistory::refresh()
 	m_stateString = stateToString(stateProp.toUInt());
 	Q_EMIT stateChanged();
 
+	// History does NOT work on DisplayDevice ("device does not support
+	// getting history") - it has to be requested from the real battery
+	// device found via EnumerateDevices.
+	QString batteryPath = findBatteryDevicePath();
+	if (batteryPath.isEmpty())
+		return;
+
+	QDBusInterface batteryIface(QString::fromLatin1(kService), batteryPath,
+		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
 	// type "charge" -> percentage points over the last 24h, full resolution.
 	// May legitimately come back empty if UPower hasn't accumulated
 	// history yet - callers must not assume this is populated.
-	QDBusReply<QDBusArgument> reply = deviceIface.call("GetHistory", "charge", (uint)86400, (uint)0);
+	QDBusReply<QDBusArgument> reply = batteryIface.call("GetHistory", "charge", (uint)86400, (uint)0);
 	if (!reply.isValid()) {
 		qCWarning(cutieBattery) << "GetHistory failed:" << reply.error().message();
 		return;
