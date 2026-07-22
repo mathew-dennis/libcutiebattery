@@ -151,7 +151,7 @@ void BatteryHistory::refresh()
 	}
 
 	QVariantList points;
-	QDBusArgument arg = reply.value();
+	const QDBusArgument &arg = reply.value();
 	arg.beginArray();
 	while (!arg.atEnd()) {
 		uint time, state;
