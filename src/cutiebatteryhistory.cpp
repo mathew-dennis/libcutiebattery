@@ -6,6 +6,9 @@
 #include <QDBusInterface>
 #include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QLoggingCategory>
+
+Q_LOGGING_CATEGORY(cutieBattery, "cutie.battery")
 
 static const char *kService = "org.freedesktop.UPower";
 static const char *kPath = "/org/freedesktop/UPower";
@@ -39,6 +42,8 @@ BatteryHistory::BatteryHistory(QObject *parent) : QObject(parent)
 	connect(m_pollTimer, &QTimer::timeout, this, &BatteryHistory::refresh);
 	m_pollTimer->start();
 
+	qCDebug(cutieBattery) << "started, UPower available at construction:" << available();
+
 	refresh();
 }
 
@@ -50,12 +55,14 @@ bool BatteryHistory::available() const
 
 void BatteryHistory::_onServiceRegistered()
 {
+	qCDebug(cutieBattery) << "UPower appeared on the bus";
 	Q_EMIT availableChanged();
 	refresh();
 }
 
 void BatteryHistory::_onServiceUnregistered()
 {
+	qCDebug(cutieBattery) << "UPower disappeared from the bus";
 	Q_EMIT availableChanged();
 }
 
@@ -77,23 +84,35 @@ void BatteryHistory::refresh()
 	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
 		QString::fromLatin1(kInterface), QDBusConnection::systemBus());
 	QDBusReply<QDBusObjectPath> device = upower.call("GetDisplayDevice");
-	if (!device.isValid())
+	if (!device.isValid()) {
+		qCWarning(cutieBattery) << "GetDisplayDevice failed:" << device.error().message();
 		return;
+	}
+	qCDebug(cutieBattery) << "display device:" << device.value().path();
 
 	QDBusInterface deviceIface(QString::fromLatin1(kService), device.value().path(),
 		QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
 
 	// Live properties - always available, unlike history.
-	m_percentage = deviceIface.property("Percentage").toDouble();
-	m_stateString = stateToString(deviceIface.property("State").toUInt());
+	QVariant percentageProp = deviceIface.property("Percentage");
+	QVariant stateProp = deviceIface.property("State");
+	qCDebug(cutieBattery) << "Percentage property valid:" << percentageProp.isValid()
+			      << "value:" << percentageProp
+			      << "| State property valid:" << stateProp.isValid()
+			      << "value:" << stateProp;
+
+	m_percentage = percentageProp.toDouble();
+	m_stateString = stateToString(stateProp.toUInt());
 	Q_EMIT stateChanged();
 
 	// type "charge" -> percentage points over the last 24h, full resolution.
 	// May legitimately come back empty if UPower hasn't accumulated
 	// history yet - callers must not assume this is populated.
 	QDBusReply<QDBusArgument> reply = deviceIface.call("GetHistory", "charge", (uint)86400, (uint)0);
-	if (!reply.isValid())
+	if (!reply.isValid()) {
+		qCWarning(cutieBattery) << "GetHistory failed:" << reply.error().message();
 		return;
+	}
 
 	QVariantList points;
 	QDBusArgument arg = reply.value();
@@ -107,6 +126,8 @@ void BatteryHistory::refresh()
 		points.append(QVariantMap{ { "time", time }, { "value", value } });
 	}
 	arg.endArray();
+
+	qCDebug(cutieBattery) << "GetHistory returned" << points.size() << "point(s)";
 
 	m_points = points;
 	Q_EMIT pointsChanged();
