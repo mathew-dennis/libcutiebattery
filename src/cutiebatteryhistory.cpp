@@ -6,6 +6,7 @@
 #include <QDBusInterface>
 #include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QDateTime>
 #include <QLoggingCategory>
 
 Q_LOGGING_CATEGORY(cutieBattery, "cutie.battery")
@@ -126,6 +127,40 @@ QString BatteryHistory::_batteryDevicePath()
 	return m_cachedBatteryPath;
 }
 
+// Keeps `points` meaningful as "the current battery story", not just raw
+// GetHistory output:
+//  - enforces a 24h floor. GetHistory is already called with a 24h
+//    timespan, but that argument isn't reliably honored by every UPower
+//    backend, so this is a defensive re-check rather than trusting it
+//    blindly.
+//  - if the battery was at (near) 100% at some point in the window,
+//    drops everything before that. Older than the last full charge is a
+//    previous cycle, not "how did I get to where I am now" - unless
+//    that full charge is itself older than the 24h floor, in which case
+//    the 24h floor still wins (a full charge from days ago shouldn't
+//    pull in days of history).
+static QVariantList filterHistoryPoints(const QVariantList &points)
+{
+	qint64 dayAgo = QDateTime::currentSecsSinceEpoch() - 86400;
+	qint64 cutoff = dayAgo;
+
+	qint64 lastFullChargeTime = 0;
+	for (const QVariant &point : points) {
+		QVariantMap map = point.toMap();
+		if (map.value("value").toDouble() >= 99.5)
+			lastFullChargeTime = qMax(lastFullChargeTime, map.value("time").toLongLong());
+	}
+	if (lastFullChargeTime > 0)
+		cutoff = qMax(cutoff, lastFullChargeTime);
+
+	QVariantList filtered;
+	for (const QVariant &point : points) {
+		if (point.toMap().value("time").toLongLong() >= cutoff)
+			filtered.append(point);
+	}
+	return filtered;
+}
+
 void BatteryHistory::_refreshLive()
 {
 	QDBusInterface upower(QString::fromLatin1(kService), QString::fromLatin1(kPath),
@@ -197,7 +232,11 @@ void BatteryHistory::_refreshHistory()
 	}
 	arg.endArray();
 
-	qCDebug(cutieBattery) << "GetHistory returned" << points.size() << "point(s)";
+	qCDebug(cutieBattery) << "GetHistory returned" << points.size() << "point(s) before filtering";
+
+	points = filterHistoryPoints(points);
+
+	qCDebug(cutieBattery) << points.size() << "point(s) after 24h/last-full-charge filtering";
 
 	m_points = points;
 	Q_EMIT pointsChanged();
