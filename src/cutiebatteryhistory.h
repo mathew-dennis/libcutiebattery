@@ -32,6 +32,18 @@ class BatteryHistory : public QObject {
 	Q_PROPERTY(QVariantList points READ points NOTIFY pointsChanged)
 	Q_PROPERTY(double percentage READ percentage NOTIFY stateChanged)
 	Q_PROPERTY(QString stateString READ stateString NOTIFY stateChanged)
+	// Seconds. Whichever doesn't apply to the current state (e.g.
+	// timeToFull while discharging) comes back 0 - UPower only
+	// estimates the one relevant to the current direction.
+	Q_PROPERTY(qlonglong timeToEmpty READ timeToEmpty NOTIFY stateChanged)
+	Q_PROPERTY(qlonglong timeToFull READ timeToFull NOTIFY stateChanged)
+	// Watts, from the real battery device (DisplayDevice doesn't
+	// expose this). Instantaneous charge/discharge rate.
+	Q_PROPERTY(double energyRate READ energyRate NOTIFY stateChanged)
+	// Percent, from the real battery device. This is UPower's own
+	// EnergyFull/EnergyFullDesign ratio - battery health/wear, not
+	// current charge.
+	Q_PROPERTY(double capacity READ capacity NOTIFY stateChanged)
 	// Whether UPower is reachable right now. Backed by a
 	// QDBusServiceWatcher rather than a one-off check, for the same
 	// reason as CutieScreenLock::available - a plain bool getter would
@@ -45,6 +57,10 @@ class BatteryHistory : public QObject {
 	QVariantList points() const { return m_points; }
 	double percentage() const { return m_percentage; }
 	QString stateString() const { return m_stateString; }
+	qlonglong timeToEmpty() const { return m_timeToEmpty; }
+	qlonglong timeToFull() const { return m_timeToFull; }
+	double energyRate() const { return m_energyRate; }
+	double capacity() const { return m_capacity; }
 	bool available() const;
 
 	Q_INVOKABLE void refresh();
@@ -62,6 +78,10 @@ class BatteryHistory : public QObject {
 	QVariantList m_points;
 	double m_percentage = 0.0;
 	QString m_stateString;
+	qlonglong m_timeToEmpty = 0;
+	qlonglong m_timeToFull = 0;
+	double m_energyRate = 0.0;
+	double m_capacity = 0.0;
 	QDBusServiceWatcher *m_serviceWatcher;
 	QTimer *m_pollTimer;
 };
