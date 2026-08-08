@@ -5,6 +5,7 @@ Priority: optional
 Build-Depends: cmake,
                qt6-base-dev,
                qt6-declarative-dev,
+               libglib2.0-dev,
                pkg-config
 Standards-Version: 4.5.1
 
@@ -16,6 +17,15 @@ Pre-Depends: ${misc:Pre-Depends}
 Depends: ${misc:Depends},
          ${shlibs:Depends},
          upower
+Recommends: mobile-power-saver-droidian
 Description: Cutie.Battery QML module.
  Provides the BatteryHistory QML singleton, a D-Bus client for UPower's
- battery charge history, for use by cutie-settings and cutie-sysmonitor.
+ battery charge history, and the PowerSaving QML singleton, a GSettings
+ client for mobile-power-saver-droidian's org.adishatz.Mps power-saving
+ options, for use by cutie-settings and cutie-sysmonitor.
+ .
+ PowerSaving degrades gracefully (available == false) if
+ mobile-power-saver-droidian isn't installed, so it's a Recommends rather
+ than a hard Depends - libglib2.0-0 itself still comes in automatically
+ via ${shlibs:Depends} since it's linked, not just an optional runtime
+ service like upower is.
