@@ -11,7 +11,12 @@ import Cutie.Battery
 D-Bus client for UPower's battery state and 24h charge history. See
 `src/cutiebatteryhistory.h` for the full property list
 (`percentage`, `stateString`, `timeToEmpty`/`timeToFull`, `energyRate`,
-`capacity`, `points`, `available`).
+`energy`, `voltage`, `capacity`, `energyFull`, `energyFullDesign`,
+`technology`, `voltageMinDesign`, `chargeStartThreshold`,
+`chargeEndThreshold`, `points`, `available`). Threshold values have matching
+`hasChargeStartThreshold` / `hasChargeEndThreshold` flags because many devices
+do not expose charge thresholds. Values are read from the real battery device;
+the aggregate display device supplies percentage, state, and time estimates.
 
 ## `PowerSaving` (singleton)
 

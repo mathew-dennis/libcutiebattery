@@ -8,6 +8,8 @@
 #include <QDBusReply>
 #include <QDateTime>
 #include <QLoggingCategory>
+#include <QVariant>
+#include <limits>
 
 Q_LOGGING_CATEGORY(cutieBattery, "cutie.battery")
 
@@ -90,6 +92,19 @@ static QString stateToString(uint state)
 	case 4: return QStringLiteral("Fully charged");
 	case 5: return QStringLiteral("Pending charge");
 	case 6: return QStringLiteral("Pending discharge");
+	default: return QStringLiteral("Unknown");
+	}
+}
+
+static QString technologyToString(uint technology)
+{
+	switch (technology) {
+	case 1: return QStringLiteral("Lithium ion");
+	case 2: return QStringLiteral("Lithium polymer");
+	case 3: return QStringLiteral("Lithium iron phosphate");
+	case 4: return QStringLiteral("Lead acid");
+	case 5: return QStringLiteral("Nickel cadmium");
+	case 6: return QStringLiteral("Nickel metal hydride");
 	default: return QStringLiteral("Unknown");
 	}
 }
@@ -181,14 +196,45 @@ void BatteryHistory::_refreshLive()
 	m_timeToEmpty = displayIface.property("TimeToEmpty").toLongLong();
 	m_timeToFull = displayIface.property("TimeToFull").toLongLong();
 
-	// EnergyRate/Capacity come from the real battery device -
-	// DisplayDevice doesn't reliably expose these.
+	// Energy, rate, voltage, health, and hardware details come from the
+	// real battery device; the aggregate display device doesn't reliably
+	// expose them. Individual values may be unset on some device drivers.
 	QString batteryPath = _batteryDevicePath();
 	if (!batteryPath.isEmpty()) {
 		QDBusInterface batteryIface(QString::fromLatin1(kService), batteryPath,
 			QString::fromLatin1(kDeviceInterface), QDBusConnection::systemBus());
 		m_energyRate = batteryIface.property("EnergyRate").toDouble();
+		m_energy = batteryIface.property("Energy").toDouble();
+		m_voltage = batteryIface.property("Voltage").toDouble();
 		m_capacity = batteryIface.property("Capacity").toDouble();
+		m_energyFull = batteryIface.property("EnergyFull").toDouble();
+		m_energyFullDesign = batteryIface.property("EnergyFullDesign").toDouble();
+		m_technology = technologyToString(batteryIface.property("Technology").toUInt());
+		m_voltageMinDesign = batteryIface.property("VoltageMinDesign").toDouble();
+		const uint unavailable = std::numeric_limits<uint>::max();
+		const QVariant startThreshold = batteryIface.property("ChargeStartThreshold");
+		const QVariant endThreshold = batteryIface.property("ChargeEndThreshold");
+		m_chargeStartThreshold = startThreshold.toUInt();
+		m_chargeEndThreshold = endThreshold.toUInt();
+		m_hasChargeStartThreshold = startThreshold.isValid() && m_chargeStartThreshold != unavailable;
+		m_hasChargeEndThreshold = endThreshold.isValid() && m_chargeEndThreshold != unavailable;
+		if (!m_hasChargeStartThreshold)
+			m_chargeStartThreshold = 0;
+		if (!m_hasChargeEndThreshold)
+			m_chargeEndThreshold = 0;
+	} else {
+		m_energyRate = 0.0;
+		m_energy = 0.0;
+		m_voltage = 0.0;
+		m_capacity = 0.0;
+		m_energyFull = 0.0;
+		m_energyFullDesign = 0.0;
+		m_technology = QStringLiteral("Unknown");
+		m_voltageMinDesign = 0.0;
+		m_chargeStartThreshold = 0;
+		m_chargeEndThreshold = 0;
+		m_hasChargeStartThreshold = false;
+		m_hasChargeEndThreshold = false;
 	}
 
 	qCDebug(cutieBattery) << "percentage:" << m_percentage << "state:" << m_stateString

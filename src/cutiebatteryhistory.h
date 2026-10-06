@@ -16,11 +16,12 @@
 // That's why this repo ships a single qml6-module-cutiebattery package
 // instead of libcutiescreenlock's lib/-dev/qml6-module split.
 //
-// `percentage`/`stateString` come from UPower's live device properties and
-// are always available. `points` comes from GetHistory and may be empty -
-// UPower's persistent history takes time to accumulate (or may not be
-// populated at all depending on config) - so QML must not assume it has
-// data and should show percentage/state regardless.
+// `percentage`/`stateString` come from UPower's aggregate display device.
+// The energy, voltage, health, technology, and threshold fields come from
+// the real battery device and may be unset on a particular device/driver.
+// `points` comes from GetHistory and may be empty - UPower's persistent
+// history takes time to accumulate (or may not be populated at all), so QML
+// must handle an empty list.
 //
 // Live properties (percentage/state/time/power) and history are refreshed
 // on two separate timers: live stats every 5s since they're cheap single
@@ -49,10 +50,20 @@ class BatteryHistory : public QObject {
 	// unreliable - UPower's estimate divides by this and can produce
 	// absurd results (hundreds of hours) when it's near zero.
 	Q_PROPERTY(double energyRate READ energyRate NOTIFY stateChanged)
+	Q_PROPERTY(double energy READ energy NOTIFY stateChanged)
+	Q_PROPERTY(double voltage READ voltage NOTIFY stateChanged)
 	// Percent, from the real battery device. This is UPower's own
 	// EnergyFull/EnergyFullDesign ratio - battery health/wear, not
 	// current charge.
 	Q_PROPERTY(double capacity READ capacity NOTIFY stateChanged)
+	Q_PROPERTY(double energyFull READ energyFull NOTIFY stateChanged)
+	Q_PROPERTY(double energyFullDesign READ energyFullDesign NOTIFY stateChanged)
+	Q_PROPERTY(QString technology READ technology NOTIFY stateChanged)
+	Q_PROPERTY(double voltageMinDesign READ voltageMinDesign NOTIFY stateChanged)
+	Q_PROPERTY(uint chargeStartThreshold READ chargeStartThreshold NOTIFY stateChanged)
+	Q_PROPERTY(uint chargeEndThreshold READ chargeEndThreshold NOTIFY stateChanged)
+	Q_PROPERTY(bool hasChargeStartThreshold READ hasChargeStartThreshold NOTIFY stateChanged)
+	Q_PROPERTY(bool hasChargeEndThreshold READ hasChargeEndThreshold NOTIFY stateChanged)
 	// Whether UPower is reachable right now. Backed by a
 	// QDBusServiceWatcher rather than a one-off check, for the same
 	// reason as CutieScreenLock::available - a plain bool getter would
@@ -69,7 +80,17 @@ class BatteryHistory : public QObject {
 	qlonglong timeToEmpty() const { return m_timeToEmpty; }
 	qlonglong timeToFull() const { return m_timeToFull; }
 	double energyRate() const { return m_energyRate; }
+	double energy() const { return m_energy; }
+	double voltage() const { return m_voltage; }
 	double capacity() const { return m_capacity; }
+	double energyFull() const { return m_energyFull; }
+	double energyFullDesign() const { return m_energyFullDesign; }
+	QString technology() const { return m_technology; }
+	double voltageMinDesign() const { return m_voltageMinDesign; }
+	uint chargeStartThreshold() const { return m_chargeStartThreshold; }
+	uint chargeEndThreshold() const { return m_chargeEndThreshold; }
+	bool hasChargeStartThreshold() const { return m_hasChargeStartThreshold; }
+	bool hasChargeEndThreshold() const { return m_hasChargeEndThreshold; }
 	bool available() const;
 
 	// Refreshes both live stats and history immediately - used when a
@@ -96,7 +117,17 @@ class BatteryHistory : public QObject {
 	qlonglong m_timeToEmpty = 0;
 	qlonglong m_timeToFull = 0;
 	double m_energyRate = 0.0;
+	double m_energy = 0.0;
+	double m_voltage = 0.0;
 	double m_capacity = 0.0;
+	double m_energyFull = 0.0;
+	double m_energyFullDesign = 0.0;
+	QString m_technology = QStringLiteral("Unknown");
+	double m_voltageMinDesign = 0.0;
+	uint m_chargeStartThreshold = 0;
+	uint m_chargeEndThreshold = 0;
+	bool m_hasChargeStartThreshold = false;
+	bool m_hasChargeEndThreshold = false;
 	QString m_cachedBatteryPath;
 	QDBusServiceWatcher *m_serviceWatcher;
 	QTimer *m_liveTimer;
