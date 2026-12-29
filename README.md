@@ -8,15 +8,13 @@ import Cutie.Battery
 
 ## `BatteryHistory` (singleton)
 
-D-Bus client for UPower's battery state and 24h charge history. See
+D-Bus client for UPower's battery state and charge history. See
 `src/cutiebatteryhistory.h` for the full property list
-(`percentage`, `stateString`, `timeToEmpty`/`timeToFull`, `energyRate`,
-`energy`, `voltage`, `capacity`, `energyFull`, `energyFullDesign`,
-`technology`, `voltageMinDesign`, `chargeStartThreshold`,
-`chargeEndThreshold`, `points`, `available`). Threshold values have matching
-`hasChargeStartThreshold` / `hasChargeEndThreshold` flags because many devices
-do not expose charge thresholds. Values are read from the real battery device;
-the aggregate display device supplies percentage, state, and time estimates.
+(`percentage`, `stateString`, `timeRemaining`, `energyRate`, `energy`,
+`voltage`, `capacity`, `energyFull`, `energyFullDesign`, `technology`,
+`voltageMinDesign`, `chargeStartThreshold`, `chargeEndThreshold`, `points`,
+`levels`). Unavailable numbers are 0. `points` and `levels` are sorted oldest
+first and trimmed to the current charge cycle within the last 48h.
 
 ## `PowerSaving` (singleton)
 
@@ -34,8 +32,4 @@ Switch {
 }
 ```
 
-Also exposes `bluetoothPowerSaving`, `radioPowerSaving`, and generic
-`stringListValue(key)` / `setStringListValue(key, value)` for the
-schema's app/service exclusion-list keys (`suspend-apps-blacklist`,
-`suspend-user-services`, etc.) - not wired to dedicated properties, for
-use by a future exclusion-list editor page.
+Also exposes `bluetoothPowerSaving` and `radioPowerSaving`.
